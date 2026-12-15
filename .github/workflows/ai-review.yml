@@ -7,7 +7,7 @@ name: AI Code Review
         description: '最多行内评论数'
         required: false
         type: number
-        default: 15
+        default: 5
       inline-severities:
         description: '允许挂行内评论的级别，逗号分隔'
         required: false
@@ -91,6 +91,7 @@ jobs:
           sparse-checkout: |
             .github/scripts
             .github/prompts
+            .github/skills/pr-review
 
       - name: Prepare the PR diff without checking out PR code
         id: prepare

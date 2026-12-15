@@ -73,6 +73,7 @@ jobs:
           sparse-checkout: |
             .github/scripts
             .github/prompts
+            .github/skills/pr-review
 
       - name: Check thread and prepare reply
         id: prepare

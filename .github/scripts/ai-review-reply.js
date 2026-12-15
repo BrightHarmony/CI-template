@@ -20,6 +20,7 @@ const path = require('path');
 const { extractJson } = require('./llm-json');
 
 const { plain, marker } = require('./review-text');
+const { rulesForBase, policyFirst, withReviewSkill } = require('./reviewer-rules');
 const MARKER = '<!-- ai-review-reply -->';
 
 const VERDICT_LABELS = { ACCEPT: '撤回', REJECT: '坚持', UNCLEAR: '待确认' };
@@ -176,7 +177,7 @@ function buildThreadContext({ root, humanReply, allComments, recentLimit = 3 }) 
     .join('\n');
 }
 
-function buildRequestBody({ repo, prNumber, root, humanReply, threadText, system }) {
+function buildRequestBody({ repo, prNumber, root, humanReply, threadText, system, rules }) {
   const user = [
     `仓库 ${repo}，PR #${prNumber}。`,
     '',
@@ -198,8 +199,8 @@ function buildRequestBody({ repo, prNumber, root, humanReply, threadText, system
   ].join('\n');
 
   return { messages: [
-    { role: 'system', content: system },
-    { role: 'user', content: user },
+    { role: 'system', content: withReviewSkill(system) },
+    { role: 'user', content: policyFirst(rules, user) },
   ] };
 }
 
@@ -313,12 +314,15 @@ async function prepare(options = {}) {
     return skip('missing-prompt', `目标分支缺少 ${promptPath}，跳过`);
   }
 
+  const rules = await rulesForBase(repo, event.pull_request.base, request, event.repository?.default_branch);
+  writeSummary(rules.status);
   const threadText = buildThreadContext({ root, humanReply: comment, allComments });
-  const body = buildRequestBody({ repo, prNumber, root, humanReply: comment, threadText, system });
+  const body = buildRequestBody({ repo, prNumber, root, humanReply: comment, threadText, system, rules });
   const requestText = JSON.stringify(body, null, 2);
   fs.writeFileSync(path.join(workDir, 'reply_request.json'), requestText);
   const meta = {
     root_id: root.id,
+    hunk: truncateHunk(root.diff_hunk),
     comment_id: comment.id,
     path: root.path || '',
     line: root.line || null,
@@ -355,6 +359,14 @@ async function post(options = {}) {
     console.log('LLM 响应缺失或 JSON 解析失败，降级为兜底回复');
   }
 
+  if (parsed?.verdict === 'REJECT') {
+    const evidence = typeof parsed.evidence === 'string' ? parsed.evidence.trim() : '';
+    const verified = evidence.length >= 4 && meta.hunk?.split('\n').some(line =>
+      /^[+ ]/.test(line) && line.slice(1).includes(evidence));
+    if (parsed.confidence !== 'high' || !verified) {
+      parsed = { verdict: 'UNCLEAR', confidence: 'low', reply: '缺少足以反驳人工说明的代码证据，请由维护者判断原意见。' };
+    }
+  }
   const valid = Object.hasOwn(VERDICT_LABELS, parsed?.verdict) && typeof parsed?.reply === 'string' && parsed.reply.trim();
   const payload = { body: valid ? composeReplyBody(parsed) : fallbackReplyBody() };
   payload.body += '\n<!-- source-comment:' + meta.comment_id + ' -->';

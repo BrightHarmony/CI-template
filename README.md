@@ -15,7 +15,7 @@
 
 本模板仓库只允许管理员合并 PR。管理员发起的 PR 在检查通过、讨论解决后可直接合并。其他作者的最新提交还需要另一位 Maintain 或 Admin 成员批准。参见[中央仓库规则](docs/rulesets.md#中央-ci-模板仓库)。
 
-AI Review 和线程复核由业务仓库按需接入。机器人仅发表评论，不计入人工审批。参见 [AI 审查接入说明](docs/agent-review.md)。
+AI Review 和线程复核由业务仓库按需接入。两者优先读取调用仓库自己的 `REVIEWER.md`，再按共享 [Review Skill](.github/skills/pr-review/SKILL.md) 核实证据。机器人仅发表评论，不计入人工审批。参见 [AI 审查接入说明](docs/agent-review.md)。
 
 ## 提供的工作流
 

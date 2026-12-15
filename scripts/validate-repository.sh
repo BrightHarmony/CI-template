@@ -23,7 +23,9 @@ required_files=(
   .github/workflows/ai-review-reply.yml
   .github/prompts/ai-review-prompt.md
   .github/prompts/ai-review-reply-prompt.md
+  .github/skills/pr-review/SKILL.md
   .github/scripts/prepare-review.js
+  .github/scripts/reviewer-rules.js
   .github/scripts/build-review-input.js
   .github/scripts/call-model.js
   .github/scripts/llm-json.js
