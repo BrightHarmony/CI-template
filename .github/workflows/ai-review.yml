@@ -1,0 +1,119 @@
+name: AI Code Review
+
+"on":
+  workflow_call:
+    inputs:
+      max-inline-comments:
+        description: '最多行内评论数'
+        required: false
+        type: number
+        default: 15
+      inline-severities:
+        description: '允许挂行内评论的级别，逗号分隔'
+        required: false
+        type: string
+        default: 'P0,P1'
+      max-diff-lines:
+        description: '送入模型的 diff 总行数预算'
+        required: false
+        type: number
+        default: 1500
+      max-file-lines:
+        description: '单文件 diff 行数预算'
+        required: false
+        type: number
+        default: 400
+      max-tokens:
+        description: 'LLM 响应的 max_tokens'
+        required: false
+        type: number
+        default: 3000
+      project-context:
+        description: '可选项目背景，会拼进用户消息；适合放置领域约定、技术栈、重点关注项'
+        required: false
+        type: string
+        default: ''
+      llm-json-mode:
+        description: 'on | off；网关不支持 response_format 时设为 off'
+        required: false
+        type: string
+        default: 'on'
+    secrets:
+      LLM_API_KEY:
+        required: false
+      LLM_API_URL:
+        required: false
+      LLM_MODEL:
+        required: false
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  llm-review:
+    if: >-
+      github.event_name == 'pull_request' && !github.event.pull_request.draft &&
+      github.event.pull_request.state == 'open' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.type == 'User'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: ai-review-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    env:
+      REPO: ${{ github.repository }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      MAX_DIFF_LINES: ${{ inputs.max-diff-lines }}
+      MAX_FILE_LINES: ${{ inputs.max-file-lines }}
+    steps:
+      - name: Check model configuration
+        id: config
+        env:
+          READY: ${{ secrets.LLM_API_KEY != '' && secrets.LLM_API_URL != '' && secrets.LLM_MODEL != '' }}
+        run: |
+          echo "ready=$READY" >> "$GITHUB_OUTPUT"
+          if [[ "$READY" != true ]]; then
+            echo "::warning::AI review not run. Set LLM_API_KEY, LLM_API_URL and LLM_MODEL in the caller."
+            echo "AI 审查未执行。调用仓库缺少模型配置，请人工审查。" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # Resolve the called workflow's own revision. actionlint 1.7.12 lacks job.workflow_sha.
+      - name: Check out trusted review scripts only
+        if: steps.config.outputs.ready == 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: BrightHarmony/CI-template
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha || 'missing-workflow-sha' }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts
+            .github/prompts
+
+      - name: Prepare the PR diff without checking out PR code
+        id: prepare
+        if: steps.config.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROJECT_CONTEXT: ${{ inputs.project-context }}
+        run: node .github/scripts/prepare-review.js
+
+      - name: Call the configured model
+        if: steps.prepare.outputs.proceed == 'true'
+        env:
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_API_URL: ${{ secrets.LLM_API_URL }}
+          LLM_MODEL: ${{ secrets.LLM_MODEL }}
+          LLM_JSON_MODE: ${{ inputs.llm-json-mode }}
+          MAX_TOKENS: ${{ inputs.max-tokens }}
+        run: node .github/scripts/call-model.js review_request.json
+
+      - name: Publish a comment-only review
+        if: steps.prepare.outputs.proceed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAX_INLINE_COMMENTS: ${{ inputs.max-inline-comments }}
+          INLINE_SEVERITIES: ${{ inputs.inline-severities }}
+        run: node .github/scripts/post-review.js

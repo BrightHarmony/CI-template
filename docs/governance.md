@@ -9,7 +9,7 @@
 - 人工 Reviewer 负责需求正确性、架构判断、风险和可维护性。
 - Ruleset 负责保证任何人都不能绕过上述条件直接写入 `main`。
 
-Agent Review 当前不启用，也不能替代人工 Reviewer。
+AI 审查与复核可通过[独立工作流](agent-review.md)接入。仅提交 COMMENT，审批仍由人工 Reviewer 完成。未执行、接口异常或输出无效时，按人工流程审查。
 
 ## 审批等级
 

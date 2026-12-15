@@ -19,6 +19,21 @@ required_files=(
   .github/workflows/release-container.yml
   .github/workflows/self-test.yml
   .github/workflows/maintainer-review.yml
+  .github/workflows/ai-review.yml
+  .github/workflows/ai-review-reply.yml
+  .github/prompts/ai-review-prompt.md
+  .github/prompts/ai-review-reply-prompt.md
+  .github/scripts/prepare-review.js
+  .github/scripts/build-review-input.js
+  .github/scripts/call-model.js
+  .github/scripts/llm-json.js
+  .github/scripts/post-review.js
+  .github/scripts/ai-review-reply.js
+  .github/scripts/review-text.js
+  examples/consumer-ai-review.yml
+  examples/consumer-ai-review-reply.yml
+  tests/ai-review.test.js
+  docs/agent-review.md
   .github/CODEOWNERS
   scripts/verify-action-pins.rb
   .github/dependabot.yml
@@ -39,6 +54,7 @@ for file in "${required_files[@]}"; do
 done
 
 yaml_files=()
+yaml_files+=(examples/consumer-ai-review*.yml)
 while IFS= read -r file; do
   yaml_files+=("$file")
 done < <(find .github/workflows .github -maxdepth 2 -type f \( -name '*.yml' -o -name '*.yaml' \) | sort -u)

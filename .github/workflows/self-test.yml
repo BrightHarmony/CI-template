@@ -48,6 +48,14 @@ jobs:
         run: bash scripts/validate-repository.sh
       - name: Verify review and release decisions
         run: ruby tests/workflow_test.rb
+      - name: Test AI review and replies with synthetic data
+        env:
+          WORKFLOW_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git cat-file -e "$WORKFLOW_SHA:.github/scripts/call-model.js"
+          node --test tests/*.test.js
       - name: Resolve pinned Action manifests
         env:
           GH_TOKEN: ${{ github.token }}

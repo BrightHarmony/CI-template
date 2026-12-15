@@ -1,0 +1,99 @@
+name: AI Review Reply
+
+"on":
+  workflow_call:
+    inputs:
+      max-auto-replies:
+        description: '同一线程最多自动裁决次数'
+        required: false
+        type: number
+        default: 2
+      llm-json-mode:
+        description: 'on | off'
+        required: false
+        type: string
+        default: 'on'
+      review-bot-login:
+        description: '发布 AI 评论的机器人登录名，多个用逗号分隔'
+        required: false
+        type: string
+        default: 'github-actions[bot]'
+    secrets:
+      LLM_API_KEY:
+        required: false
+      LLM_API_URL:
+        required: false
+      LLM_MODEL:
+        required: false
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  reply:
+    if: >-
+      github.event_name == 'pull_request_review_comment' && github.event.action == 'created' &&
+      github.event.comment.in_reply_to_id && github.event.comment.user.type == 'User' &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
+      github.event.pull_request.state == 'open' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.type == 'User'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: ai-review-reply-${{ github.event.comment.in_reply_to_id }}
+      cancel-in-progress: true
+    env:
+      REPO: ${{ github.repository }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      MAX_AUTO_REPLIES: ${{ inputs.max-auto-replies }}
+      REVIEW_BOT_LOGIN: ${{ inputs.review-bot-login }}
+    steps:
+      - name: Check model configuration
+        id: config
+        env:
+          READY: ${{ secrets.LLM_API_KEY != '' && secrets.LLM_API_URL != '' && secrets.LLM_MODEL != '' }}
+        run: |
+          echo "ready=$READY" >> "$GITHUB_OUTPUT"
+          if [[ "$READY" != true ]]; then
+            echo "::warning::AI review not run. Set LLM_API_KEY, LLM_API_URL and LLM_MODEL in the caller."
+            echo "AI 审查未执行。调用仓库缺少模型配置，请人工审查。" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # Resolve the called workflow's own revision. actionlint 1.7.12 lacks job.workflow_sha.
+      - name: Check out trusted review scripts only
+        if: steps.config.outputs.ready == 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: BrightHarmony/CI-template
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha || 'missing-workflow-sha' }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts
+            .github/prompts
+
+      - name: Check thread and prepare reply
+        id: prepare
+        if: steps.config.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROMPT_PATH: .github/prompts/ai-review-reply-prompt.md
+        run: node .github/scripts/ai-review-reply.js prepare
+
+      - name: Call the configured model
+        if: steps.prepare.outputs.proceed == 'true'
+        env:
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_API_URL: ${{ secrets.LLM_API_URL }}
+          LLM_MODEL: ${{ secrets.LLM_MODEL }}
+          LLM_JSON_MODE: ${{ inputs.llm-json-mode }}
+          MAX_TOKENS: "800"
+        run: node .github/scripts/call-model.js reply_request.json
+
+      - name: Reply on the same thread
+        if: steps.prepare.outputs.proceed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/ai-review-reply.js post

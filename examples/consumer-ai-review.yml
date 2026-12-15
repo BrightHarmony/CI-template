@@ -1,0 +1,21 @@
+name: AI Code Review
+
+"on":
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  review:
+    uses: BrightHarmony/CI-template/.github/workflows/ai-review.yml@PINNED_TEMPLATE_SHA
+    with:
+      project-context: |
+        优先指出可复现的正确性、并发、权限及测试遗漏问题。
+    secrets:
+      LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+      LLM_API_URL: ${{ secrets.LLM_API_URL }}
+      LLM_MODEL: ${{ secrets.LLM_MODEL }}
