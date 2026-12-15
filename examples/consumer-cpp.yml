@@ -32,6 +32,11 @@ jobs:
   security:
     name: Security
     uses: BrightHarmony/CI-template/.github/workflows/security.yml@PINNED_TEMPLATE_SHA
+    # Match the reusable workflow's declared maximum even when CodeQL is disabled.
+    permissions:
+      contents: read
+      pull-requests: read
+      security-events: write
     with:
       enable_codeql: false
       enable_dependency_review: false

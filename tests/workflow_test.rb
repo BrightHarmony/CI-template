@@ -49,6 +49,16 @@ class WorkflowTest < Minitest::Test
     %w[admin maintain].each { |r| assert_match(/Current commit approved/, review("write", [vote(r)])) }
   end
 
+  def test_cpp_caller_permissions
+    example = YAML.safe_load(File.read("examples/consumer-cpp.yml"))
+    %w[cpp security].each do |job|
+      caller = example.fetch("jobs").fetch(job)
+      path = caller.fetch("uses").split("@").first.split("/", 3).last
+      callee = YAML.safe_load(File.read(path))
+      assert_equal callee.fetch("permissions"), caller.fetch("permissions", example.fetch("permissions"))
+    end
+  end
+
   def test_cpp_ctest_reports_and_gate
     check = steps("ci-cpp", "build").last.fetch("run")
     Dir.mktmpdir do |dir|
