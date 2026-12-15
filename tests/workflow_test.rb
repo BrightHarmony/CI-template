@@ -66,6 +66,7 @@ class WorkflowTest < Minitest::Test
       assert_equal 1, checkout.size
       assert_equal "BrightHarmony/CI-template", checkout.first.dig("with", "repository")
       assert_includes checkout.first.dig("with", "ref"), "workflow_sha"
+      assert_includes checkout.first.dig("with", "sparse-checkout").lines.map(&:strip), ".github/skills/pr-review"
       assert_equal false, checkout.first.dig("with", "persist-credentials")
       model = job.fetch("steps").select { |s| s.fetch("env", {}).key?("LLM_API_KEY") }
       assert_equal 1, model.size

@@ -2,8 +2,8 @@
 'use strict';
 
 // 把 LLM 的结构化结果发布成 GitHub Review：
-//   - P0/P1 且行号在 diff 内的 → 行内评论（可回复、可 Resolve，直接挂在 Files changed 里）
-//   - 其它 / 行号不合法 → 合并进 Review 正文，信息不丢
+//   - P0/P1 且证据匹配新增行的 → 行内评论（可回复、可 Resolve，直接挂在 Files changed 里）
+//   - 过滤无依据的发现，其他通过检查的级别合并进 Review 正文
 //   - 仅在 GitHub 拒绝行号时降级为正文。无效结果直接失败。
 // 需要的环境变量：GH_TOKEN、REPO、PR_NUMBER、GITHUB_API_URL（Actions 自带）
 // DRY_RUN=1 时只生成本地 payload，不发请求（用于本地验证）。
@@ -18,7 +18,7 @@ const token = process.env.GH_TOKEN;
 const repo = process.env.REPO;
 const prNumber = Number(process.env.PR_NUMBER);
 const apiBase = (process.env.GITHUB_API_URL || 'https://api.github.com').replace(/\/$/, '');
-const maxInline = Number(process.env.MAX_INLINE_COMMENTS || 15);
+const maxInline = Number(process.env.MAX_INLINE_COMMENTS || 5);
 const inlineSeverities = new Set(
   String(process.env.INLINE_SEVERITIES || 'P0,P1')
     .split(',')
@@ -37,11 +37,8 @@ if (typeof parsed?.summary !== 'string' || !parsed.summary.trim() ||
   throw new Error('Invalid AI review JSON. No review posted.');
 }
 
-const lineMap = JSON.parse(fs.readFileSync(process.env.REVIEW_LINES_PATH || 'review_lines.json', 'utf8'));
-const allowed = new Set();
-for (const [path, list] of Object.entries(lineMap)) {
-  for (const line of list) allowed.add(`${path}:${line}`);
-}
+const added = JSON.parse(fs.readFileSync('review_added.json', 'utf8'));
+const base = fs.readFileSync('review_base.txt', 'utf8').trim();
 
 function oneLine(text, limit = 300) {
   const flat = String(text || '').replace(/\s+/g, ' ').trim();
@@ -57,7 +54,7 @@ function whereOf(item) {
 const inline = [];
 const overflow = [];     // 级别够但超过行内条数上限
 const suggestions = [];  // 位置合法但级别不高（P2/P3），不挂行内，只进正文
-const misplaced = [];    // 行号/路径不在本次 diff 内
+let suppressed = 0;
 
 {
   const comments = [...parsed.comments].sort((a, b) => a.severity.localeCompare(b.severity));
@@ -67,16 +64,17 @@ const misplaced = [];    // 行号/路径不在本次 diff 内
     const path = String(item.path || '').trim();
     const { line, severity } = item;
     const title = oneLine(plain(item.title), 80) || '未命名问题';
-    const body = plain(item.body.trim()).slice(0, 4000);
     const key = `${path}:${line}`;
-    const anchorOk = line !== null && allowed.has(key);
-    const entry = { path, line, severity, title, body, anchorOk };
-
-    if (!anchorOk) {
-      misplaced.push(entry);
+    const quote = typeof item.evidence === 'string' ? item.evidence.trim() : '';
+    const trigger = typeof item.trigger === 'string' ? item.trigger.trim() : '';
+    if (seen.has(key)) continue;
+    if (item.confidence !== 'high' || quote.length < 4 || !trigger ||
+        !Object.hasOwn(added, key) || !added[key].includes(quote) || seen.size >= 5) {
+      suppressed += 1;
       continue;
     }
-    if (seen.has(key)) continue;            // 去重必须先于条数上限，否则重复项会挤掉新问题
+    const body = '触发条件为 ' + plain(trigger).slice(0, 500) + '\n\n' + plain(item.body.trim()).slice(0, 3500);
+    const entry = { path, line, severity, title, body };
     seen.add(key);
     if (!inlineSeverities.has(severity)) {
       suggestions.push(entry);
@@ -90,12 +88,14 @@ const misplaced = [];    // 行号/路径不在本次 diff 内
   }
 }
 
-const severities = [...inline, ...suggestions, ...overflow, ...misplaced].map((item) => item.severity);
+const severities = [...inline, ...suggestions, ...overflow].map((item) => item.severity);
 const verdict = severities.includes('P0') ? '存在 P0 问题，建议阻断合并'
-  : severities.includes('P1') || parsed.verdict === 'BLOCK' ? '建议修改后再合并'
+  : severities.includes('P1') ? '建议修改后再合并'
+  : suppressed || parsed.verdict === 'BLOCK' ? '缺少可核实的阻断证据，请人工复核'
   : '在已审范围内未发现阻断性问题';
 const body = ['## AI Review', '', '**' + verdict + '**', '',
-  plain(parsed.summary.trim()).slice(0, 6000), '', fs.readFileSync('review_scope.txt', 'utf8')];
+  fs.readFileSync('review_scope.txt', 'utf8')];
+if (!suppressed && parsed.verdict !== 'BLOCK') body.push('', plain(parsed.summary.trim()).slice(0, 600));
 
 if (inline.length > 0) {
   body.push('');
@@ -115,15 +115,6 @@ if (notes.length > 0) {
     body.push(`- \`${whereOf(item)}\` **${item.severity}** ${item.title}${tag} — ${oneLine(item.body, 240)}`);
   }
   if (notes.length > 20) body.push(`- …其余 ${notes.length - 20} 条已省略`);
-}
-
-if (misplaced.length > 0) {
-  body.push('');
-  body.push(`### 未能定位到具体行的发现（${misplaced.length} 条）`);
-  for (const item of misplaced.slice(0, 20)) {
-    body.push(`- \`${whereOf(item)}\` **${item.severity}** ${item.title} — ${oneLine(item.body, 240)}`);
-  }
-  if (misplaced.length > 20) body.push(`- …其余 ${misplaced.length - 20} 条已省略`);
 }
 
 body.push('');
@@ -148,13 +139,13 @@ const payload = {
 };
 
 fs.writeFileSync('review_payload.json', JSON.stringify(payload, null, 2));
-const summaryLine = `inline=${inline.length} suggestions=${notes.length} misplaced=${misplaced.length} body_chars=${reviewBody.length} parsed=${!!parsed}`;
+const summaryLine = `inline=${inline.length} suggestions=${notes.length} suppressed=${suppressed}`;
 console.log(summaryLine);
 
 if (process.env.GITHUB_STEP_SUMMARY) {
   fs.appendFileSync(
     process.env.GITHUB_STEP_SUMMARY,
-    `## AI Review\n\n${verdict}\n\n行内评论 ${inline.length} 条，建议类 ${notes.length} 条，未定位 ${misplaced.length} 条。\n`
+    `## AI Review\n\n${verdict}\n\n行内评论 ${inline.length} 条，建议类 ${notes.length} 条，已过滤 ${suppressed} 条。\n`
   );
 }
 
@@ -179,9 +170,9 @@ async function postReview(nextPayload) {
   const current = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(30000) });
   if (!current.ok) throw new Error('Could not verify current PR');
   const pr = await current.json();
-  if (pr.head.sha !== head || pr.state !== 'open' || pr.draft) {
+  if (pr.head.sha !== head || pr.base.sha !== base || pr.state !== 'open' || pr.draft) {
     console.warn('PR changed. Discarding stale review.');
-    if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, 'PR 已变化，未发布。\\n');
+    if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, 'PR 已变化，未发布。\n');
     return;
   }
   const res = await fetch(url + '/reviews', {
@@ -191,7 +182,7 @@ async function postReview(nextPayload) {
   if (res.status === 422 && nextPayload.comments.length) {
     const details = inline.map(c => '- ' + plain(whereOf(c)) + ' ' + oneLine(c.body, 450));
     return postReview({ ...payload, comments: [],
-      body: (reviewBody + '\\n\\n行内定位失败，详情如下\\n' + details.join('\\n')).slice(0, 60000) });
+      body: (reviewBody + '\n\n行内定位失败，详情如下\n' + details.join('\n')).slice(0, 60000) });
   }
   if (!res.ok) throw new Error('Review POST failed');
   console.log('Posted comment-only review for ' + head);

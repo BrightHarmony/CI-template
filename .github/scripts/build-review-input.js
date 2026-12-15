@@ -7,6 +7,7 @@
 // 输出：
 //   review_input.md   —— 给模型的输入（每行左侧是新文件行号）
 //   review_lines.json —— { "path": [合法的 RIGHT 侧行号...] }
+//   review_added.json —— { "path:line": "模型实际看到的新增行原文" }
 
 const fs = require('fs');
 
@@ -91,7 +92,7 @@ for (const raw of source) {
 
   const tag = raw[0];
   if (tag === '+') {
-    current.entries.push({ text: `+${num(newLine)} | ${raw.slice(1)}`, line: newLine });
+    current.entries.push({ text: `+${num(newLine)} | ${raw.slice(1)}`, line: newLine, added: raw.slice(1) });
     newLine += 1;
   } else if (tag === '-') {
     // 删除行在新文件里不存在，只展示不给行号
@@ -118,6 +119,7 @@ const ordered = sections
 
 const out = [];
 const lineMap = Object.create(null);
+const evidence = Object.create(null);
 let total = 0;
 let truncated = false;
 
@@ -156,6 +158,7 @@ for (const section of ordered) {
   push(`### FILE ${section.path}`);
   for (const entry of shown) {
     push(entry.text);
+    if (entry.added !== undefined) evidence[section.path + ':' + entry.line] = entry.added;
     if (entry.line !== null) {
       if (!lineMap[section.path]) lineMap[section.path] = [];
       lineMap[section.path].push(entry.line);
@@ -185,6 +188,7 @@ for (const path of Object.keys(lineMap)) {
 
 fs.writeFileSync(OUT_INPUT, out.join('\n') + '\n');
 fs.writeFileSync(OUT_LINES, JSON.stringify(lineMap, null, 2));
+fs.writeFileSync('review_added.json', JSON.stringify(evidence));
 
 const anchors = Object.values(lineMap).reduce((sum, list) => sum + list.length, 0);
 console.log(`review input: ${Object.keys(lineMap).length} files, ${total} lines, ${anchors} commentable lines, truncated=${truncated}`);
