@@ -12,6 +12,8 @@
 
 ### Added
 
+- 增加 CMake / CTest 复用工作流、GCC 和 Clang 双编译器夹具、私有仓库接入示例与可复用的维护者审批检查。
+
 - Node.js 可复用 CI 与稳定的 `CI Gate`。
 - 基于 uv 的 Python 矩阵 CI、Research 仓库接入示例与专用 Ruleset。
 - Dependency Review、CodeQL、Trivy 与 `Security Gate`。

@@ -23,6 +23,7 @@ Agent Review 当前不启用，也不计入合并条件。扩展约定见 [docs/
 | --- | --- | --- |
 | `ci-node.yml` | Node.js 安装、lint、类型检查、测试、构建和聚合 Gate | PR、merge queue |
 | `ci-python.yml` | uv 锁定安装、Python 矩阵、lint、类型检查、离线测试、构建和可选仓库策略 | PR、merge queue |
+| `ci-cpp.yml` | CMake 预设、GCC / Clang 矩阵、clang-tidy、Sanitizer、CTest 和 CI Gate | PR、main、merge queue |
 | `security.yml` | Dependency Review、CodeQL、Trivy 文件系统扫描和聚合 Gate | PR、merge queue |
 | `build-container.yml` | 无发布权限的容器构建与镜像扫描 | PR、merge queue |
 | `publish-container.yml` | 构建单平台 OCI 镜像，扫描通过后推送、核对摘要并签发证明 | `main` |
@@ -43,6 +44,22 @@ Agent Review 当前不启用，也不计入合并条件。扩展约定见 [docs/
 
 Python Research 仓库参考 `examples/consumer-python-research.yml`。中央工作流负责通用 Python 验证，研究仓库通过 `metadata_command` 和 `policy_command` 注入元数据、谱系、历史不可变等领域规则。PR CI 不应连接正式数据库；需要数据库的集成测试保留为开发者本地显式命令。
 
+### C++20 / CMake
+
+参考 [consumer-cpp.yml](examples/consumer-cpp.yml)，将两处 `PINNED_TEMPLATE_SHA` 替换成同一完整提交号。示例适用于未开通 GitHub Code Security 的私有仓库，保留 Trivy。启用 CodeQL 和依赖审查前，先确认仓库授权、构建目录与令牌权限。需要按角色审核的仓库可在独立的 PR 和 review 事件工作流中调用 `maintainer-review.yml`，授予 `pull-requests: read`。
+
+`working_directory` 指向工程根目录。每个 `builds_json` 条目指定同名的 CMake 配置、构建和测试预设 `preset`、编译器 `compiler`（gcc 或 clang）及构建类型 `type`。Ubuntu 24.04 每个任务独立构建，开启警告转错误。可选字段如下。
+
+| 字段 | 行为 |
+| --- | --- |
+| `tidy` | 开启 clang-tidy 的分析器和指定缺陷检查 |
+| `sanitizer` | 每个任务单独选择 `address`、`undefined` 或 `thread` |
+| `packages` | 安装空格分隔的 Ubuntu 开发包，例如 `libpq-dev` |
+| `vcpkg` | 从 vcpkg.json 的 builtin-baseline 引导 vcpkg，按清单缓存二进制包。预设应指定 vcpkg 工具链 |
+| `required_tests` | 空格分隔的必测 CTest 名称，缺失会失败 |
+
+`exclude_tests` 是对所有矩阵项生效的 CTest 排除正则，只应排除另行验收的外部集成测试。所选测试为空、失败或跳过时，`C++ Gate` 失败。示例不递归签出子模块，不传入业务密钥。
+
 私有中央仓库还需要在 GitHub 的 Actions 设置中允许组织内其他仓库调用 reusable workflows。
 
 ## 仓库初始化清单
@@ -58,6 +75,7 @@ Python Research 仓库参考 `examples/consumer-python-research.yml`。中央工
 ```bash
 bash scripts/validate-repository.sh
 ruby tests/workflow_test.rb
+(cd tests/fixtures/cpp && cmake --preset dev && cmake --build --preset dev && ctest --preset dev --no-tests=error)
 # 需要 gh 登录和网络访问
 ruby scripts/verify-action-pins.rb --online
 npm --prefix tests/fixtures/node ci

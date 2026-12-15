@@ -1,0 +1,52 @@
+name: C++ CI
+
+"on":
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cpp-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cpp:
+    name: C++
+    uses: BrightHarmony/CI-template/.github/workflows/ci-cpp.yml@PINNED_TEMPLATE_SHA
+    with:
+      working_directory: cpp
+      builds_json: >-
+        [
+          {"preset":"dev","compiler":"gcc","type":"Release"},
+          {"preset":"dev","compiler":"clang","type":"Debug","tidy":true,"sanitizer":"address"},
+          {"preset":"dev","compiler":"clang","type":"Debug","sanitizer":"undefined"},
+          {"preset":"dev","compiler":"clang","type":"Debug","sanitizer":"thread"}
+        ]
+
+  security:
+    name: Security
+    uses: BrightHarmony/CI-template/.github/workflows/security.yml@PINNED_TEMPLATE_SHA
+    with:
+      enable_codeql: false
+      enable_dependency_review: false
+
+  gate:
+    name: C++ Gate
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    needs: [cpp, security]
+    steps:
+      - name: Require all builds, tests and scans
+        env:
+          CPP: ${{ needs.cpp.result }}
+          SECURITY: ${{ needs.security.result }}
+        run: |
+          echo "C++=$CPP security=$SECURITY"
+          [[ "$CPP" == success && "$SECURITY" == success ]]

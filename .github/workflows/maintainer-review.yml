@@ -1,6 +1,7 @@
 name: Template review
 
 "on":
+  workflow_call:
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review, edited]
   pull_request_review:
@@ -42,7 +43,7 @@ jobs:
           author = pr.fetch("user")
           head = pr.fetch("head").fetch("sha")
           if role(author) == "admin"
-            puts "Admin author. Template Gate is still required."
+            puts "Admin author. CI checks are still required."
             exit 0
           end
           reviews = api("pulls/#{pr.fetch('number')}/reviews?per_page=100", "--paginate", "--slurp").flatten
