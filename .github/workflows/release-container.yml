@@ -19,6 +19,10 @@ name: Reusable Container Release
         description: Registry username; empty uses github.actor.
         type: string
         default: ""
+      publisher_workflow:
+        description: Trusted reusable workflow that built and attested the image.
+        type: string
+        default: BrightHarmony/CI-template/.github/workflows/publish-container.yml
       publish_latest:
         description: Add latest for stable releases.
         type: boolean
@@ -41,6 +45,8 @@ name: Reusable Container Release
         value: ${{ jobs.release.outputs.digest }}
 
 permissions:
+  actions: read
+  attestations: read
   contents: write
   packages: write
 
@@ -52,6 +58,29 @@ jobs:
     outputs:
       digest: ${{ steps.promote.outputs.digest }}
     steps:
+      - name: Require a released main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISHER: ${{ inputs.publisher_workflow }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" != push || "$GITHUB_REF" != refs/tags/v* ]]; then
+            echo "Only version tag pushes can promote images" >&2
+            exit 1
+          fi
+          repo="repos/$GITHUB_REPOSITORY"
+          status=$(gh api "$repo/compare/$GITHUB_SHA...main" --jq .status)
+          [[ "$status" == identical || "$status" == ahead ]] || {
+            echo "Tag commit is not on main" >&2
+            exit 1
+          }
+          gh api "$repo/actions/runs?head_sha=$GITHUB_SHA&branch=main&event=push&status=success&per_page=100" \
+            --paginate --slurp | jq -e --arg publisher "$PUBLISHER" \
+            'any(.[].workflow_runs[].referenced_workflows[]?; (.path | split("@")[0]) == $publisher)' || {
+              echo "No successful main run using the trusted publisher for this commit" >&2
+              exit 1
+            }
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
 
@@ -65,6 +94,8 @@ jobs:
       - name: Promote commit image
         id: promote
         env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISHER: ${{ inputs.publisher_workflow }}
           IMAGE: ${{ inputs.registry }}/${{ inputs.image_name }}
           PUBLISH_LATEST: ${{ inputs.publish_latest }}
           RELEASE_TAG: ${{ github.ref_name }}
@@ -72,7 +103,8 @@ jobs:
         run: |
           set -euo pipefail
 
-          if [[ ! "$RELEASE_TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
+          IMAGE=$(tr '[:upper:]' '[:lower:]' <<< "$IMAGE")
+          if [[ ! "$RELEASE_TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
             echo "Release tag must look like v1.2.3 or v1.2.3-rc.1" >&2
             exit 1
           fi
@@ -96,14 +128,19 @@ jobs:
             tag_args+=(--tag "$target_ref")
           done
 
-          docker buildx imagetools create "${tag_args[@]}" "$source_ref"
-          digest="$(docker buildx imagetools inspect "$source_ref" | awk '$1 == "Digest:" {print $2; exit}')"
+          digest=$(docker buildx imagetools inspect "$source_ref" --format '{{.Manifest.Digest}}')
 
           if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
             echo "Could not resolve digest for $source_ref" >&2
             exit 1
           fi
 
+          gh attestation verify "oci://$IMAGE@$digest" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$PUBLISHER" --source-ref refs/heads/main --source-digest "$SOURCE_SHA"
+          docker buildx imagetools create --prefer-index=false "${tag_args[@]}" "$IMAGE@$digest"
+          for ref in "${target_refs[@]}"; do
+            [[ "$(docker buildx imagetools inspect "$ref" --format '{{.Manifest.Digest}}')" == "$digest" ]]
+          done
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           printf 'Promoted %s to:\n' "$source_ref"
           printf '  %s\n' "${target_refs[@]}"
@@ -113,7 +150,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
-        run: gh release create "$RELEASE_TAG" --verify-tag --generate-notes --title "$RELEASE_TAG"
+        run: |
+          set -euo pipefail
+          args=(--repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "$RELEASE_TAG")
+          if [[ "$RELEASE_TAG" == *-* ]]; then args+=(--prerelease); fi
+          gh release create "$RELEASE_TAG" "${args[@]}"
 
   release-gate:
     name: Release Gate

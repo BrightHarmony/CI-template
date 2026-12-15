@@ -1,0 +1,98 @@
+# frozen_string_literal: true
+
+require "json"
+require "minitest/autorun"
+require "open3"
+require "yaml"
+
+class WorkflowTest < Minitest::Test
+  def steps(name, job)
+    YAML.safe_load(File.read(".github/workflows/#{name}.yml")).fetch("jobs").fetch(job).fetch("steps")
+  end
+
+  def review(author, reviews = [])
+    pr = {number: 7, user: {id: 1, type: "User", login: author}, head: {sha: "current"}}
+    # Execute the actual inline workflow with fixture data instead of GitHub API calls.
+    mock = <<~'RUBY'
+      require "json"
+      require "open3"
+      def Open3.capture3(*args)
+        route = args[2]
+        data = if route.include?("/reviews?")
+                 [JSON.parse(ENV.fetch("REVIEWS"))]
+               else
+                 {role_name: route.split("/")[-2]}
+               end
+        [JSON.generate(data), "", Struct.new(:success?).new(true)]
+      end
+    RUBY
+    env = {"GITHUB_REPOSITORY" => "org/project", "GITHUB_EVENT_PATH" => "/dev/stdin",
+           "REVIEWS" => JSON.generate(reviews)}
+    code = steps("maintainer-review", "review").first.fetch("run")
+    out, err, status = Open3.capture3(env, "ruby", "-e", mock + code, stdin_data: JSON.generate(pull_request: pr))
+    status.success? ? out : err
+  end
+
+  def vote(role, state = "APPROVED", commit = "current", id = 2)
+    {user: {id: id, type: "User", login: role}, state: state, commit_id: commit}
+  end
+
+  def test_review_policy
+    assert_match(/Admin author/, review("admin"))
+    assert_match(/Awaiting/, review("maintain"))
+    assert_match(/Awaiting/, review("write", [vote("write")]))
+    assert_match(/Awaiting/, review("write", [vote("admin", "APPROVED", "old")]))
+    assert_match(/Awaiting/, review("maintain", [vote("maintain", "APPROVED", "current", 1)]))
+    assert_match(/Awaiting/, review("write", [vote("maintain"), vote("maintain", "DISMISSED")]))
+    assert_match(/Resolve/, review("write", [vote("admin"), vote("admin", "CHANGES_REQUESTED")]))
+    %w[admin maintain].each { |r| assert_match(/Current commit approved/, review("write", [vote(r)])) }
+  end
+
+  def test_publish_order_and_platform
+    publish = steps("publish-container", "publish")
+    scan = publish.index { |s| s["uses"].to_s.start_with?("aquasecurity/trivy-action@") }
+    login = publish.index { |s| s["uses"].to_s.start_with?("docker/login-action@") }
+    assert_operator scan, :<, login
+    assert_operator login, :<, publish.index { |s| s["id"] == "image" }
+    env = {"GITHUB_EVENT_NAME" => "push", "GITHUB_REF" => "refs/heads/main", "PLATFORM" => "linux/amd64"}
+    check = ->(opts) { Open3.capture3(env.merge(opts), "bash", "-c", publish.first.fetch("run")).last.success? }
+    assert check.call({})
+    refute check.call("GITHUB_REF" => "refs/heads/feature")
+    refute check.call("PLATFORM" => "linux/amd64,linux/arm64")
+  end
+
+  def promote(tag, overrides = {})
+    env = {"RELEASE_TAG" => tag, "IMAGE" => "ghcr.io/Org/App", "PUBLISH_LATEST" => "true",
+           "SOURCE_SHA" => "a" * 40, "GITHUB_REPOSITORY" => "Org/App", "GITHUB_OUTPUT" => File::NULL,
+           "PUBLISHER" => "org/project/.github/workflows/publish-container.yml",
+           "DIGEST" => "sha256:" + "b" * 64, "VERIFIED" => "yes"}
+    mock = <<~'SH'
+      gh() { [[ "$1 $2" == "attestation verify" && "$VERIFIED" == yes ]]; }
+      docker() {
+        case "$3" in
+          inspect) echo "$DIGEST" ;;
+          create) echo "CREATE $*" ;;
+          *) exit 2 ;;
+        esac
+      }
+    SH
+    code = steps("release-container", "release").find { |s| s["id"] == "promote" }.fetch("run")
+    Open3.capture3(env.merge(overrides), "bash", "-c", mock + code)
+  end
+
+  def test_promote_only_verified_digests
+    out, err, status = promote("v1.2.3")
+    assert status.success?, err
+    assert_includes out, "ghcr.io/org/app@sha256:" + "b" * 64
+    %w[1.2.3 1.2 1 latest].each { |t| assert_includes out, "--tag ghcr.io/org/app:#{t} " }
+    out, err, status = promote("v1.2.3-rc.1")
+    assert status.success?, err
+    assert_equal 1, out.scan("--tag ").size
+    refute_includes out, ":latest"
+    [["bad", {}], ["v1.2.3", {"DIGEST" => ""}], ["v1.2.3", {"VERIFIED" => "no"}]].each do |tag, opts|
+      out, _, status = promote(tag, opts)
+      refute status.success?
+      refute_includes out, "CREATE"
+    end
+  end
+end

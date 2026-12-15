@@ -13,9 +13,12 @@ jobs:
     name: Release
     uses: YOUR_ORG/ci-template/.github/workflows/release-container.yml@PINNED_TEMPLATE_SHA
     permissions:
+      actions: read
+      attestations: read
       contents: write
       packages: write
     with:
+      publisher_workflow: YOUR_ORG/ci-template/.github/workflows/publish-container.yml
       image_name: ${{ github.repository }}
       publish_latest: true
       create_github_release: true
