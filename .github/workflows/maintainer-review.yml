@@ -1,0 +1,61 @@
+name: Template review
+
+"on":
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, edited]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+permissions:
+  pull-requests: read
+
+concurrency:
+  group: maintainer-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: Maintainer Review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      # Use GitHub metadata only. No checkout, PR scripts or write token.
+      - name: Check author and latest reviews
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: ruby {0}
+        run: |
+          require "json"
+          require "open3"
+          def api(path, *options)
+            data, error, status = Open3.capture3("gh", "api", "repos/#{ENV.fetch('GITHUB_REPOSITORY')}/#{path}", *options)
+            abort error unless status.success?
+            JSON.parse(data)
+          end
+
+          def role(user)
+            return "bot" unless user["type"] == "User"
+            api("collaborators/#{user.fetch('login')}/permission").fetch("role_name")
+          end
+
+          pr = JSON.parse(File.read(ENV.fetch("GITHUB_EVENT_PATH"))).fetch("pull_request")
+          author = pr.fetch("user")
+          head = pr.fetch("head").fetch("sha")
+          if role(author) == "admin"
+            puts "Admin author. Template Gate is still required."
+            exit 0
+          end
+          reviews = api("pulls/#{pr.fetch('number')}/reviews?per_page=100", "--paginate", "--slurp").flatten
+          latest = {}
+          reviews.each do |review|
+            user = review["user"]
+            next unless user && user["id"] != author.fetch("id")
+            next unless %w[APPROVED CHANGES_REQUESTED DISMISSED].include?(review["state"])
+            latest[user.fetch("id")] = review
+          end
+          eligible = latest.values.select { |review| %w[admin maintain].include?(role(review["user"])) }
+          abort "Resolve outstanding change requests." if eligible.any? { |r| r["state"] == "CHANGES_REQUESTED" }
+          unless eligible.any? { |r| r["state"] == "APPROVED" && r["commit_id"] == head }
+            abort "Awaiting a Maintain or Admin approval of the latest PR commit."
+          end
+          puts "Current commit approved by a maintainer."

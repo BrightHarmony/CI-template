@@ -42,6 +42,10 @@ jobs:
           "$install_dir/actionlint" -color
       - name: Validate repository
         run: bash scripts/validate-repository.sh
+      - name: Resolve pinned Action manifests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ruby scripts/verify-action-pins.rb --online
 
   node-fixture:
     name: Node fixture
@@ -60,7 +64,7 @@ jobs:
     name: Python fixture
     uses: ./.github/workflows/ci-python.yml
     with:
-      python_versions_json: '["3.11"]'
+      python_versions_json: '["3.11", "3.14"]'
       working_directory: tests/fixtures/python
       install_command: uv sync --frozen --no-install-project
       lint_command: python -m compileall -q src tests

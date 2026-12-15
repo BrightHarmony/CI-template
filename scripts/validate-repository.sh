@@ -13,12 +13,15 @@ required_files=(
   .github/workflows/publish-container.yml
   .github/workflows/release-container.yml
   .github/workflows/self-test.yml
+  .github/workflows/maintainer-review.yml
   .github/CODEOWNERS
+  scripts/verify-action-pins.rb
   .github/dependabot.yml
   config/rulesets/business-main.json
   config/rulesets/research-main.json
   config/rulesets/release-tags.json
   config/rulesets/template-main.json
+  config/rulesets/template-admin-merge.json
   README.md
   docs/rulesets.md
 )
@@ -55,19 +58,7 @@ ruby -e '
   end
 ' config/rulesets/*.json
 
-invalid_refs=0
-while IFS= read -r match; do
-  reference="${match##*@}"
-  reference="${reference%%[[:space:]#]*}"
-  if [[ ! "$reference" =~ ^[0-9a-f]{40}$ ]]; then
-    echo "External Action is not pinned to a full commit SHA: $match" >&2
-    invalid_refs=1
-  fi
-done < <(grep -RhoE 'uses:[[:space:]]+[^[:space:]#]+@[^[:space:]#]+' .github/workflows || true)
-
-if [[ "$invalid_refs" -ne 0 ]]; then
-  exit 1
-fi
+ruby scripts/verify-action-pins.rb
 
 for workflow in .github/workflows/*.yml; do
   if ! grep -q '^permissions:' "$workflow"; then
@@ -78,8 +69,9 @@ done
 
 bash -n scripts/validate-repository.sh
 
-if grep -q '@YOUR_ORG/platform-team' .github/CODEOWNERS; then
-  echo "WARNING: replace the CODEOWNERS placeholder before enabling required reviews." >&2
+if grep -q '@YOUR_ORG/' .github/CODEOWNERS || ! grep -Eq '^\*[[:space:]]+@' .github/CODEOWNERS; then
+  echo "Configure a real default owner in .github/CODEOWNERS." >&2
+  exit 1
 fi
 
 echo "Repository structure, YAML syntax, permissions, and Action pins are valid."
