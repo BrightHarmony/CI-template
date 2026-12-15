@@ -80,6 +80,29 @@ class WorkflowTest < Minitest::Test
     Open3.capture3(env.merge(overrides), "bash", "-c", mock + code)
   end
 
+  def test_release_requires_success_on_main
+    guard = steps("release-container", "release").first.fetch("run")
+    env = {"GITHUB_EVENT_NAME" => "push", "GITHUB_REF" => "refs/tags/v1.2.3",
+           "GITHUB_REPOSITORY" => "org/app", "GITHUB_SHA" => "a" * 40, "PUBLISHER" => "org/publisher",
+           "COMPARE" => "ahead", "RUNS" => '[{"workflow_runs":[{"referenced_workflows":[{"path":"org/publisher@sha"}]}]}]'}
+    mock = <<~'SH'
+      gh() {
+        case "$2" in
+          */compare/*...main) echo "$COMPARE" ;;
+          */actions/runs*head_sha=*"branch=main&event=push&status=success"*) echo "$RUNS" ;;
+          *) return 1 ;;
+        esac
+      }
+    SH
+    check = ->(opts) { Open3.capture3(env.merge(opts), "bash", "-c", mock + guard).last.success? }
+    assert check.call({})
+    assert check.call("COMPARE" => "identical")
+    refute check.call("COMPARE" => "diverged")
+    refute check.call("GITHUB_REF" => "refs/heads/v1.2.3")
+    refute check.call("RUNS" => '[{"workflow_runs":[]}]')
+    refute check.call("PUBLISHER" => "other/workflow")
+  end
+
   def test_promote_only_verified_digests
     out, err, status = promote("v1.2.3")
     assert status.success?, err

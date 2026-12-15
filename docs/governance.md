@@ -38,10 +38,9 @@ Agent Review 当前不启用，也不能替代人工 Reviewer。
 
 ### 中央 CI 模板仓库
 
-- 至少 2 个人工审批。
-- 至少 1 位平台 Code Owner。
-- 必须通过 `Template Gate`。
-- 不允许管理员日常 bypass。
+- 所有作者都必须走 PR，解决全部讨论并通过 `Template Gate` 和 `Maintainer Review`。
+- 管理员自己提交时无需其他人批准。其他作者（包括 Dependabot）每次推送后都需要另一位 Maintain 或 Admin 成员批准当前提交。
+- CODEOWNERS 指定默认审查人。审核人可以是其他维护者。仅管理员可合并。
 
 ## Required Check 命名
 
@@ -56,6 +55,7 @@ Agent Review 当前不启用，也不能替代人工 Reviewer。
 中央模板仓库使用：
 
 - `Template Gate`
+- `Maintainer Review`
 
 Research 仓库使用一个稳定聚合检查：
 

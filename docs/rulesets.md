@@ -1,15 +1,16 @@
 # GitHub Ruleset 配置
 
-审批人数和分支保护不属于 Workflow YAML。请在组织级 Ruleset 中统一配置，或在每个仓库的 `Settings → Rules → Rulesets` 中配置。
+在每个仓库的 `Settings → Rules → Rulesets` 中配置分支保护。中央模板通过单独的工作流检查按作者角色区分的审批要求。
 
 仓库提供以下可导入的安全默认配置：
 
 - `config/rulesets/business-main.json`
 - `config/rulesets/research-main.json`
 - `config/rulesets/template-main.json`
+- `config/rulesets/template-admin-merge.json`
 - `config/rulesets/release-tags.json`
 
-配置默认都是 `evaluate`，防止工作流首次运行前锁死默认分支。观察状态名称正确后，再在 GitHub 中切换为 `active`。
+中央模板的两份分支配置为 `active`，导入后即生效。其他示例为 `evaluate`，仅适用于支持评估模式的套餐。
 
 也可以使用已具备仓库 Administration 写权限的 GitHub CLI 导入：
 
@@ -57,12 +58,14 @@ Required Status Checks：
 
 目标：默认分支 `main`。
 
-在上述配置基础上调整：
+先用一个 PR 验证检查名称和运行结果，再应用以下两条规则，保持它们独立。
 
-- Required approvals: `2`
-- Required Status Check: `Template Gate`
-- 平台团队必须作为 `.github/**`、`scripts/**`、`CODEOWNERS` 的 Required Reviewer
-- Bypass list 默认为空；紧急账号只允许 Pull Request 模式 bypass，并保留审计记录
+1. `template-main.json` 对所有人要求 PR、解决讨论、分支更新、GitHub Actions 的 `Template Gate` 与 `Maintainer Review`。不设置绕过者。原生固定审批票数为 0，按作者身份检查的票数由后一个必需检查执行。
+2. `template-admin-merge.json` 限制默认分支更新。仅仓库管理员（RepositoryRole 5）可以通过 PR 更新分支。该例外只适用于本条规则，管理员仍需通过第一条规则。
+
+`maintainer-review.yml` 在 PR 变更和 review 提交或撤销时重算。管理员发起的 PR 免审批，其他作者需另一位 Maintain 或 Admin 对最新 SHA 批准。Write、作者自批、旧提交审批均不计票。角色变更后重新运行审批检查。CODEOWNERS 负责默认指派。合并者应核对 PR 对检查工作流本身的修改。
+
+这两条规则仅供中央仓库使用。中央仓库采用直接 Squash 合并 PR，未启用 Merge Queue。
 
 ## Release Tag
 

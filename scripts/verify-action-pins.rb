@@ -33,16 +33,16 @@ if ARGV.include?("--online")
     # Resolve the actual manifest at this path, including sub-actions like CodeQL.
     files = parts.first == ".github" ? [parts] : %w[action.yml action.yaml].map { |f| parts + [f] }
     ok = files.any? do |file|
+      endpoint = "repos/#{repo}/contents/#{file.join('/')}?ref=#{sha}"
+      output, error, status = Open3.capture3("gh", "api", endpoint, "--jq", ".type")
+      next output.strip == "file" if status.success?
+      next false if error.include?("HTTP 404")
+
+      # Some upstreams don't accept the caller's token. Public manifests need no token.
       url = "https://raw.githubusercontent.com/#{repo}/#{sha}/#{file.join('/')}"
-      code, _, status = Open3.capture3("curl", "-sS", "--retry", "2", "--max-time", "10",
-                                      "-o", File::NULL, "-w", "%{http_code}", url)
-      unless status.success? && %w[200 404].include?(code)
-        # A second public endpoint covers networks where raw content is unavailable.
-        url = "https://api.github.com/repos/#{repo}/contents/#{file.join('/')}?ref=#{sha}"
-        code, error, status = Open3.capture3("curl", "-sS", "--retry", "2", "--max-time", "10",
-                                            "-o", File::NULL, "-w", "%{http_code}", url)
-        abort "#{ref}: #{error} HTTP #{code}" unless status.success? && %w[200 404].include?(code)
-      end
+      code, detail, status = Open3.capture3("curl", "-sS", "--retry", "2", "--max-time", "10",
+                                          "-o", File::NULL, "-w", "%{http_code}", url)
+      abort "#{ref}: #{error} #{detail} HTTP #{code}" unless status.success? && %w[200 404].include?(code)
       code == "200"
     end
     abort "#{ref}: GitHub could not resolve the manifest" unless ok

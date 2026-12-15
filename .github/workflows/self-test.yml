@@ -45,6 +45,8 @@ jobs:
       - name: Verify review and release decisions
         run: ruby tests/workflow_test.rb
       - name: Resolve pinned Action manifests
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: ruby scripts/verify-action-pins.rb --online
 
   node-fixture:

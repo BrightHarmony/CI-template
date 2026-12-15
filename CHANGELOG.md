@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+### Fixed
+
+- 修复 setup-python 引用与 Docker 夹具的非 root 配置，并检查上游 Action 清单。
+- 新增中央仓库的维护者审批检查及独立的管理员合并限制。
+- 镜像经过扫描后按原始摘要推送。版本晋级校验主干记录、镜像证明和目标摘要。Release 调用方需新增 actions 和 attestations 读权限。
+
 ### Added
 
 - Node.js 可复用 CI 与稳定的 `CI Gate`。
