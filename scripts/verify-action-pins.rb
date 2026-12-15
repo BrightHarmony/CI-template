@@ -36,8 +36,6 @@ if ARGV.include?("--online")
       endpoint = "repos/#{repo}/contents/#{file.join('/')}?ref=#{sha}"
       output, error, status = Open3.capture3("gh", "api", endpoint, "--jq", ".type")
       next output.strip == "file" if status.success?
-      next false if error.include?("HTTP 404")
-
       # Some upstreams don't accept the caller's token. Public manifests need no token.
       url = "https://raw.githubusercontent.com/#{repo}/#{sha}/#{file.join('/')}"
       code, detail, status = Open3.capture3("curl", "-sS", "--retry", "2", "--max-time", "10",

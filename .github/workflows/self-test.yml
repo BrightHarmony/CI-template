@@ -21,7 +21,7 @@ jobs:
   repository-policy:
     name: Repository policy
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - name: Check out repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -33,12 +33,16 @@ jobs:
           set -euo pipefail
           archive="$RUNNER_TEMP/actionlint.tar.gz"
           install_dir="$RUNNER_TEMP/actionlint"
-          curl --fail --silent --show-error --location --retry 3 \
-            --output "$archive" \
-            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
-          echo "$ACTIONLINT_SHA256  $archive" | sha256sum --check --strict
           mkdir -p "$install_dir"
-          tar -xzf "$archive" -C "$install_dir"
+          if curl --fail --silent --show-error --location --retry 3 --max-time 30 \
+              --output "$archive" \
+              "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"; then
+            echo "$ACTIONLINT_SHA256  $archive" | sha256sum --check --strict
+            tar -xzf "$archive" -C "$install_dir"
+          else
+            echo "Release download failed. Building actionlint v${ACTIONLINT_VERSION} with Go."
+            GOBIN="$install_dir" go install "github.com/rhysd/actionlint/cmd/actionlint@v${ACTIONLINT_VERSION}"
+          fi
           "$install_dir/actionlint" -color
       - name: Validate repository
         run: bash scripts/validate-repository.sh
