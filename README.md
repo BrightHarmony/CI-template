@@ -15,7 +15,7 @@
 
 本模板仓库只允许管理员合并 PR。管理员发起的 PR 在检查通过、讨论解决后可直接合并。其他作者的最新提交还需要另一位 Maintain 或 Admin 成员批准。参见[中央仓库规则](docs/rulesets.md#中央-ci-模板仓库)。
 
-Agent Review 当前不启用，也不计入合并条件。扩展约定见 [docs/agent-review.md](docs/agent-review.md)。
+AI Review 和线程复核由业务仓库按需接入。机器人仅发表评论，不计入人工审批。参见 [AI 审查接入说明](docs/agent-review.md)。
 
 ## 提供的工作流
 
@@ -24,6 +24,8 @@ Agent Review 当前不启用，也不计入合并条件。扩展约定见 [docs/
 | `ci-node.yml` | Node.js 安装、lint、类型检查、测试、构建和聚合 Gate | PR、merge queue |
 | `ci-python.yml` | uv 锁定安装、Python 矩阵、lint、类型检查、离线测试、构建和可选仓库策略 | PR、merge queue |
 | `ci-cpp.yml` | CMake 预设、GCC / Clang 矩阵、clang-tidy、Sanitizer、CTest 和 CI Gate | PR、main、merge queue |
+| `ai-review.yml` | 按修改行生成中文建议和 P0、P1 行内评论 | 同仓 PR 准备就绪后 |
+| `ai-review-reply.yml` | 协作者回复 AI 行内评论后在原线程复核 | pull_request_review_comment |
 | `security.yml` | Dependency Review、CodeQL、Trivy 文件系统扫描和聚合 Gate | PR、merge queue |
 | `build-container.yml` | 无发布权限的容器构建与镜像扫描 | PR、merge queue |
 | `publish-container.yml` | 构建单平台 OCI 镜像，扫描通过后推送、核对摘要并签发证明 | `main` |
@@ -75,6 +77,7 @@ Python Research 仓库参考 `examples/consumer-python-research.yml`。中央工
 ```bash
 bash scripts/validate-repository.sh
 ruby tests/workflow_test.rb
+node --test tests/*.test.js
 (cd tests/fixtures/cpp && cmake --preset dev && cmake --build --preset dev && ctest --preset dev --no-tests=error)
 # 需要 gh 登录和网络访问
 ruby scripts/verify-action-pins.rb --online

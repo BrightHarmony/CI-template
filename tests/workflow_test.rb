@@ -49,6 +49,30 @@ class WorkflowTest < Minitest::Test
     %w[admin maintain].each { |r| assert_match(/Current commit approved/, review("write", [vote(r)])) }
   end
 
+  def test_ai_review_contract
+    %w[ai-review ai-review-reply].each do |name|
+      workflow = YAML.safe_load(File.read(".github/workflows/#{name}.yml"))
+      example = YAML.safe_load(File.read("examples/consumer-#{name}.yml"))
+      call = example.fetch("jobs").values.first
+      assert_equal "BrightHarmony/CI-template/.github/workflows/#{name}.yml@PINNED_TEMPLATE_SHA", call.fetch("uses")
+      assert_equal ["workflow_call"], workflow.fetch("on").keys
+      assert_equal({"contents" => "read", "pull-requests" => "write"}, workflow.fetch("permissions"))
+      assert_equal workflow.fetch("permissions"), example.fetch("permissions")
+      assert_equal %w[LLM_API_KEY LLM_API_URL LLM_MODEL], call.fetch("secrets").keys.sort
+      assert_equal call.fetch("secrets").keys.sort, workflow.dig("on", "workflow_call", "secrets").keys.sort
+      job = workflow.fetch("jobs").values.first
+      assert_includes job.fetch("if"), "github.event.pull_request.head.repo.full_name == github.repository"
+      checkout = job.fetch("steps").select { |s| s["uses"] }
+      assert_equal 1, checkout.size
+      assert_equal "BrightHarmony/CI-template", checkout.first.dig("with", "repository")
+      assert_includes checkout.first.dig("with", "ref"), "workflow_sha"
+      assert_equal false, checkout.first.dig("with", "persist-credentials")
+      model = job.fetch("steps").select { |s| s.fetch("env", {}).key?("LLM_API_KEY") }
+      assert_equal 1, model.size
+      refute model.first.fetch("env").key?("GH_TOKEN")
+    end
+  end
+
   def test_cpp_caller_permissions
     example = YAML.safe_load(File.read("examples/consumer-cpp.yml"))
     %w[cpp security].each do |job|

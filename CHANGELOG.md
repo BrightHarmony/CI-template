@@ -19,4 +19,4 @@
 - Dependency Review、CodeQL、Trivy 与 `Security Gate`。
 - 容器构建检查、主干发布和镜像晋级流程。
 - CODEOWNERS、Dependabot、PR 模板和 Ruleset 配置指南。
-- Agent Review 的非启用扩展约定。
+- 合入 ci-tpl-builder 的可选 AI 审查和评论复核，补充 C++、Research 提示词及离线验证。现有调用方保持原有审批规则。
