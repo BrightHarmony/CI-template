@@ -1,0 +1,6 @@
+{
+  "version": 5,
+  "configurePresets": [{"name": "dev", "binaryDir": "${sourceDir}/out/dev"}],
+  "buildPresets": [{"name": "dev", "configurePreset": "dev"}],
+  "testPresets": [{"name": "dev", "configurePreset": "dev"}]
+}

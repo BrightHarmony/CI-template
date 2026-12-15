@@ -79,6 +79,17 @@ jobs:
       test_command: python -m unittest discover -s tests -v
       build_command: ""
 
+  cpp-fixture:
+    name: C++ fixture
+    uses: ./.github/workflows/ci-cpp.yml
+    with:
+      working_directory: tests/fixtures/cpp
+      builds_json: >-
+        [
+          {"compiler":"gcc","type":"Release","preset":"dev","required_tests":"fixture.check"},
+          {"compiler":"clang","type":"Debug","preset":"dev","sanitizer":"address","tidy":true,"required_tests":"fixture.check"}
+        ]
+
   security-fixture:
     name: Security
     uses: ./.github/workflows/security.yml
@@ -139,6 +150,7 @@ jobs:
       - repository-policy
       - node-fixture
       - python-fixture
+      - cpp-fixture
       - security-fixture
       - container-fixture
       - publish-fixture
@@ -150,6 +162,7 @@ jobs:
           POLICY_RESULT: ${{ needs.repository-policy.result }}
           NODE_RESULT: ${{ needs.node-fixture.result }}
           PYTHON_RESULT: ${{ needs.python-fixture.result }}
+          CPP_RESULT: ${{ needs.cpp-fixture.result }}
           SECURITY_RESULT: ${{ needs.security-fixture.result }}
           CONTAINER_RESULT: ${{ needs.container-fixture.result }}
           PUBLISH_RESULT: ${{ needs.publish-fixture.result }}
@@ -159,6 +172,7 @@ jobs:
             "$POLICY_RESULT" \
             "$NODE_RESULT" \
             "$PYTHON_RESULT" \
+            "$CPP_RESULT" \
             "$SECURITY_RESULT" \
             "$CONTAINER_RESULT" \
             "$PUBLISH_RESULT"; do

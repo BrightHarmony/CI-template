@@ -4,3 +4,4 @@ __pycache__/
 *.py[cod]
 .venv/
 tests/fixtures/node/dist/
+tests/fixtures/cpp/out/

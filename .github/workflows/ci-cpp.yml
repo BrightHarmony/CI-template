@@ -1,0 +1,169 @@
+name: Reusable C++ CI
+
+"on":
+  workflow_call:
+    inputs:
+      working_directory:
+        description: Directory containing CMakePresets.json.
+        type: string
+        default: .
+      builds_json:
+        description: JSON array of CMake presets, compilers and build types. See examples/consumer-cpp.yml.
+        type: string
+        default: '[{"preset":"dev","compiler":"gcc","type":"Debug"}]'
+      exclude_tests:
+        description: CTest name regex for tests requiring external infrastructure.
+        type: string
+        default: ""
+      timeout_minutes:
+        description: Maximum runtime of each build, including SDK installation.
+        type: number
+        default: 35
+    outputs:
+      gate_result:
+        description: Combined result of all C++ builds.
+        value: ${{ jobs.ci-gate.outputs.result }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.compiler }} / ${{ matrix.preset }} / ${{ matrix.type }} ${{ matrix.sanitizer }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.timeout_minutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.builds_json) }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working_directory }}
+    env:
+      PRESET: ${{ matrix.preset }}
+      BUILD_TYPE: ${{ matrix.type }}
+      COMPILER: ${{ matrix.compiler }}
+      SANITIZER: ${{ matrix.sanitizer }}
+      TIDY: ${{ matrix.tidy }}
+      VCPKG_DISABLE_METRICS: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Install system development packages
+        if: ${{ matrix.packages != '' }}
+        env:
+          PACKAGES: ${{ matrix.packages }}
+        run: |
+          set -euo pipefail
+          read -ra packages <<< "$PACKAGES"
+          for pkg in "${packages[@]}"; do
+            [[ "$pkg" =~ ^[a-z0-9][a-z0-9.+-]*$ ]] || exit 1
+          done
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
+
+      - name: Read locked vcpkg revision
+        if: ${{ matrix.vcpkg }}
+        id: registry
+        run: |
+          set -euo pipefail
+          revision=$(jq -er '."builtin-baseline" | select(test("^[0-9a-f]{40}$"))' vcpkg.json)
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          echo "VCPKG_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/archives"
+          echo "VCPKG_BINARY_SOURCES=clear;files,$RUNNER_TEMP/archives,readwrite" >> "$GITHUB_ENV"
+
+      - name: Cache vcpkg binaries
+        if: ${{ matrix.vcpkg }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/archives
+          key: vcpkg-ubuntu24-${{ runner.arch }}-${{ matrix.compiler }}-${{ matrix.preset }}-${{ hashFiles(format('{0}/vcpkg.json', inputs.working_directory)) }}
+
+      - name: Bootstrap pinned vcpkg
+        if: ${{ matrix.vcpkg }}
+        env:
+          REVISION: ${{ steps.registry.outputs.revision }}
+        run: |
+          set -euo pipefail
+          git init -q "$VCPKG_ROOT"
+          git -C "$VCPKG_ROOT" fetch --depth=1 https://github.com/microsoft/vcpkg.git "$REVISION"
+          git -C "$VCPKG_ROOT" checkout -q --detach "$REVISION"
+          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+
+      - name: Configure CMake
+        run: |
+          set -euo pipefail
+          case "$COMPILER" in
+            gcc) export CC=gcc-13 CXX=g++-13 ;;
+            clang) export CC=clang-18 CXX=clang++-18 ;;
+            *) echo "Unsupported compiler: $COMPILER" >&2; exit 1 ;;
+          esac
+          flags="-Wall -Wextra -Wpedantic -Werror"
+          case "$SANITIZER" in
+            "") ;;
+            address|undefined|thread)
+              flags+=" -fsanitize=$SANITIZER -fno-omit-frame-pointer -fno-sanitize-recover=all"
+              ;;
+            *) echo "Unsupported sanitizer: $SANITIZER" >&2; exit 1 ;;
+          esac
+          args=()
+          if [[ "$TIDY" == true ]]; then
+            args+=("-DCMAKE_CXX_CLANG_TIDY=clang-tidy-18;--checks=-*,clang-analyzer-*,bugprone-use-after-move,bugprone-sizeof-expression;--warnings-as-errors=*")
+          fi
+          "$CXX" --version
+          cmake --version
+          cmake --preset "$PRESET" -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
+            -DCMAKE_CXX_FLAGS="$flags" "${args[@]}"
+
+      - name: Build
+        run: cmake --build --preset "$PRESET" --parallel 2
+
+      - name: Run CTest and verify required cases
+        env:
+          EXCLUDE: ${{ inputs.exclude_tests }}
+          REQUIRED_TESTS: ${{ matrix.required_tests }}
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+          TSAN_OPTIONS: halt_on_error=1
+        run: |
+          set -euo pipefail
+          filters=()
+          if [[ -n "$EXCLUDE" ]]; then filters+=(-E "$EXCLUDE"); fi
+          report="$RUNNER_TEMP/ctest.xml"
+          ctest --preset "$PRESET" --output-on-failure --no-tests=error --timeout 180 \
+            --output-junit "$report" "${filters[@]}"
+          python3 - "$report" <<'PY'
+          import os
+          import sys
+          import xml.etree.ElementTree as ET
+
+          cases = ET.parse(sys.argv[1]).findall(".//testcase")
+          passed = {c.attrib["name"] for c in cases if c.get("status") == "run"
+                    and all(c.find(tag) is None for tag in ("skipped", "failure", "error"))}
+          missing = set(os.environ["REQUIRED_TESTS"].split()) - passed
+          if not passed or missing or len(passed) != len(cases):
+              sys.exit(f"CTest: {len(passed)}/{len(cases)} passed, missing required cases: {sorted(missing)}")
+          print(f"CTest: {len(passed)} passed")
+          PY
+
+  ci-gate:
+    name: CI Gate
+    if: ${{ always() }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      result: ${{ steps.gate.outputs.result }}
+    steps:
+      - id: gate
+        env:
+          RESULT: ${{ needs.build.result }}
+        run: |
+          echo "C++ builds and tests: $RESULT"
+          [[ "$RESULT" == success ]] || exit 1
+          echo "result=success" >> "$GITHUB_OUTPUT"

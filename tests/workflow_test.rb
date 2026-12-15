@@ -4,6 +4,7 @@ require "json"
 require "minitest/autorun"
 require "open3"
 require "yaml"
+require "tmpdir"
 
 class WorkflowTest < Minitest::Test
   def steps(name, job)
@@ -46,6 +47,36 @@ class WorkflowTest < Minitest::Test
     assert_match(/Awaiting/, review("write", [vote("maintain"), vote("maintain", "DISMISSED")]))
     assert_match(/Resolve/, review("write", [vote("admin"), vote("admin", "CHANGES_REQUESTED")]))
     %w[admin maintain].each { |r| assert_match(/Current commit approved/, review("write", [vote(r)])) }
+  end
+
+  def test_cpp_ctest_reports_and_gate
+    check = steps("ci-cpp", "build").last.fetch("run")
+    Dir.mktmpdir do |dir|
+      env = {"RUNNER_TEMP" => dir, "PRESET" => "dev", "EXCLUDE" => "^db[.]",
+             "REQUIRED_TESTS" => "fixture.check"}
+      # Verify the flags and report checks in the actual workflow step.
+      mock = <<~'SH'
+        ctest() {
+          [[ " $* " == *" --no-tests=error "* && " $* " == *' -E ^db[.] '* ]] || return 2
+          [[ "$FAIL" != 1 ]] || return 1
+          echo "<testsuite>$CASES</testsuite>" > "$RUNNER_TEMP/ctest.xml"
+        }
+      SH
+      good = '<testcase name="fixture.check" status="run"/>'
+      check_cases = lambda do |cases, fail = "0"|
+        Open3.capture3(env.merge("CASES" => cases, "FAIL" => fail), "bash", "-c", mock + check).last.success?
+      end
+      assert check_cases.call(good)
+      refute check_cases.call(good, "1")
+      refute check_cases.call("")
+      refute check_cases.call(good.sub("fixture.check", "other"))
+      refute check_cases.call(good + '<testcase name="other" status="notrun"><skipped/></testcase>')
+    end
+    gate = steps("ci-cpp", "ci-gate").first.fetch("run")
+    %w[success cancelled skipped failure].each do |result|
+      env = {"GITHUB_OUTPUT" => File::NULL, "RESULT" => result}
+      assert_equal result == "success", Open3.capture3(env, "bash", "-c", gate).last.success?
+    end
   end
 
   def test_publish_order_and_platform

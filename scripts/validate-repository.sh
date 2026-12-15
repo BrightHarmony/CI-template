@@ -8,6 +8,11 @@ cd "$repo_root"
 required_files=(
   .github/workflows/ci-node.yml
   .github/workflows/ci-python.yml
+  .github/workflows/ci-cpp.yml
+  examples/consumer-cpp.yml
+  tests/fixtures/cpp/CMakeLists.txt
+  tests/fixtures/cpp/CMakePresets.json
+  tests/fixtures/cpp/main.cpp
   .github/workflows/security.yml
   .github/workflows/build-container.yml
   .github/workflows/publish-container.yml

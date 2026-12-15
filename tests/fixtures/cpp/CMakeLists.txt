@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.24)
+project(CppFixture LANGUAGES CXX)
+include(CTest)
+add_executable(fixture main.cpp)
+target_compile_features(fixture PRIVATE cxx_std_20)
+if(BUILD_TESTING)
+  add_test(NAME fixture.check COMMAND fixture)
+endif()
