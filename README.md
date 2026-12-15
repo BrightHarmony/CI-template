@@ -13,7 +13,7 @@
 5. 所有 Review 对话已解决。
 6. 最新一次可审查 Push 已被其他人审批。
 
-本模板仓库影响所有接入项目，应使用更严格的规则：至少 2 个人工审批，其中至少 1 人来自平台团队。
+本模板仓库只允许管理员合并 PR。管理员发起的 PR 在检查通过、讨论解决后可直接合并。其他作者的最新提交还需要另一位 Maintain 或 Admin 成员批准。参见[中央仓库规则](docs/rulesets.md#中央-ci-模板仓库)。
 
 Agent Review 当前不启用，也不计入合并条件。扩展约定见 [docs/agent-review.md](docs/agent-review.md)。
 
@@ -25,8 +25,8 @@ Agent Review 当前不启用，也不计入合并条件。扩展约定见 [docs/
 | `ci-python.yml` | uv 锁定安装、Python 矩阵、lint、类型检查、离线测试、构建和可选仓库策略 | PR、merge queue |
 | `security.yml` | Dependency Review、CodeQL、Trivy 文件系统扫描和聚合 Gate | PR、merge queue |
 | `build-container.yml` | 无发布权限的容器构建与镜像扫描 | PR、merge queue |
-| `publish-container.yml` | 在主干测试通过后构建并推送完整 commit SHA 镜像、SBOM、provenance 和 attestation | `main` |
-| `release-container.yml` | 将已存在的 commit 镜像晋级为语义化版本 | `v*` Tag |
+| `publish-container.yml` | 构建单平台 OCI 镜像，扫描通过后推送、核对摘要并签发证明 | `main` |
+| `release-container.yml` | 验证主干发布记录和镜像证明，按摘要创建版本标签 | `v*` Tag |
 
 所有第三方 Action 都固定到完整 commit SHA，并由 Dependabot 维护。
 
@@ -39,7 +39,7 @@ Agent Review 当前不启用，也不计入合并条件。扩展约定见 [docs/
 - 按项目修改 Node.js 版本、工作目录和命令。
 - 如果项目包含 Dockerfile，保留容器构建 Job；否则删除它。
 
-Release 接入参考 `examples/consumer-release.yml`。
+容器项目同时参考 `examples/consumer-main.yml` 和 `examples/consumer-release.yml`。两个入口使用同一个发布模板路径，注意大小写。Release 调用方需要授予 `actions: read` 和 `attestations: read`。升级时先在 main 完成一次新版发布，再给该提交打版本标签。自托管 Runner 需要安装 Skopeo、Buildx、gh、jq，并与目标平台一致。
 
 Python Research 仓库参考 `examples/consumer-python-research.yml`。中央工作流负责通用 Python 验证，研究仓库通过 `metadata_command` 和 `policy_command` 注入元数据、谱系、历史不可变等领域规则。PR CI 不应连接正式数据库；需要数据库的集成测试保留为开发者本地显式命令。
 
@@ -47,8 +47,8 @@ Python Research 仓库参考 `examples/consumer-python-research.yml`。中央工
 
 ## 仓库初始化清单
 
-1. 将 `.github/CODEOWNERS` 中的 `@YOUR_ORG/platform-team` 替换为真实团队。
-2. 按 [docs/rulesets.md](docs/rulesets.md) 导入 `config/rulesets/template-main.json` 和 `config/rulesets/release-tags.json`，验证后将 Ruleset 从 Evaluate 切换为 Active。
+1. 确认 `.github/CODEOWNERS` 中的负责人有写权限。
+2. 先验证两个 PR 检查，再按 [docs/rulesets.md](docs/rulesets.md) 配置中央仓库的两条分支规则。
 3. 启用 Dependency Graph、Dependabot alerts、Secret scanning 与 Push protection（取决于 GitHub 套餐）。
 4. 将本仓库发布为 `v0.1.0`，业务仓库使用该版本的完整 commit SHA。
 5. 先接入 2 个试点仓库，再推广到整个组织。
@@ -57,6 +57,9 @@ Python Research 仓库参考 `examples/consumer-python-research.yml`。中央工
 
 ```bash
 bash scripts/validate-repository.sh
+ruby tests/workflow_test.rb
+# 需要 gh 登录和网络访问
+ruby scripts/verify-action-pins.rb --online
 npm --prefix tests/fixtures/node ci
 npm --prefix tests/fixtures/node test
 UV_CACHE_DIR=/tmp/ci-template-uv-cache uv sync --directory tests/fixtures/python --frozen --no-install-project
