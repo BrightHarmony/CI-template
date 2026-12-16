@@ -23,6 +23,7 @@ AI Review 和线程复核由业务仓库按需接入。两者优先读取调用�
 | --- | --- | --- |
 | `ci-node.yml` | Node.js 安装、lint、类型检查、测试、构建和聚合 Gate | PR、merge queue |
 | `ci-python.yml` | uv 锁定安装、Python 矩阵、lint、类型检查、离线测试、构建和可选仓库策略 | PR、merge queue |
+| `ci-research.yml` | 对比 Git 基线，验证研究记录，按变更运行公共代码、Web 和部署检查 | PR、主干推送、merge queue |
 | `ci-cpp.yml` | CMake 预设、GCC / Clang 矩阵、clang-tidy、Sanitizer、CTest 和 CI Gate | PR、main、merge queue |
 | `ai-review.yml` | 按修改行生成中文建议和 P0、P1 行内评论 | 同仓 PR 准备就绪后 |
 | `ai-review-reply.yml` | 协作者回复 AI 行内评论后在原线程复核 | pull_request_review_comment |
@@ -44,7 +45,7 @@ AI Review 和线程复核由业务仓库按需接入。两者优先读取调用�
 
 容器项目同时参考 `examples/consumer-main.yml` 和 `examples/consumer-release.yml`。两个入口使用同一个发布模板路径，注意大小写。Release 调用方需要授予 `actions: read` 和 `attestations: read`。升级时先在 main 完成一次新版发布，再给该提交打版本标签。自托管 Runner 需要安装 Skopeo、Buildx、gh、jq，并与目标平台一致。
 
-Python Research 仓库参考 `examples/consumer-python-research.yml`。中央工作流负责通用 Python 验证，研究仓库通过 `metadata_command` 和 `policy_command` 注入元数据、谱系、历史不可变等领域规则。PR CI 不应连接正式数据库；需要数据库的集成测试保留为开发者本地显式命令。
+研究仓库参考 [调用示例](examples/consumer-python-research.yml) 和 [合并条件](docs/rulesets.md#research-仓库)。模板使用 Python 3.12 和完整 Git 历史，将目标提交写入 `CI_BASE_SHA`。调用方提供离线校验命令。数据库集成测试保留为本地显式命令。
 
 ### C++20 / CMake
 

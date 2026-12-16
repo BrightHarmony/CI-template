@@ -8,6 +8,8 @@ cd "$repo_root"
 required_files=(
   .github/workflows/ci-node.yml
   .github/workflows/ci-python.yml
+  .github/workflows/ci-research.yml
+  examples/consumer-python-research.yml
   .github/workflows/ci-cpp.yml
   examples/consumer-cpp.yml
   tests/fixtures/cpp/CMakeLists.txt
@@ -57,6 +59,7 @@ done
 
 yaml_files=()
 yaml_files+=(examples/consumer-ai-review*.yml)
+yaml_files+=(examples/consumer-python-research.yml)
 while IFS= read -r file; do
   yaml_files+=("$file")
 done < <(find .github/workflows .github -maxdepth 2 -type f \( -name '*.yml' -o -name '*.yaml' \) | sort -u)

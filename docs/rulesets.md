@@ -46,13 +46,12 @@ Required Status Checks：
 
 ## Research 仓库
 
-导入 `config/rulesets/research-main.json`：
+先接入 [Research CI](../examples/consumer-python-research.yml) 和维护者审批工作流，验证实际检查名。启用 `config/rulesets/research-main.json` 并单独限制只有管理员可以通过 PR 更新主干。保留已有规则中的审批撤销限制。管理员作者免人工票，其他作者需要 Maintain 或 Admin 批准最新提交。CODEOWNERS 用于指派。
 
-- Required approvals: `1`
-- Require review from Code Owners
-- Code Owner 的批准计入这 1 个批准，不额外要求第二人
-- Required Status Check: `Research CI / Research Gate`
-- 不配置数据库集成检查；PR Gate 保持完全离线
+- 必需检查为 `Research Gate` 和 `Review / Maintainer Review`。入口不按路径跳过整个工作流，汇总任务始终检查执行结果。
+- 用固定提交替换示例中的占位符。将示例中的四个命令替换为本仓库的校验脚本。所有命令仅使用只读权限，不向 PR 传递仓库密钥或数据库凭据。
+- `policy_command` 对每个 PR 运行。建议比较目标提交与合并结果，检查新增的谱系错误、原始数据、不可变证据和分支登记。`python_command` 覆盖公共代码、脚本、测试、模式与拍卖规则。`web_command` 只在 Web 目录变化时运行。`deployment_command` 可选，用于部署文件。手动运行比较最后一次提交和第一父提交。
+- 完整依赖扫描和历史治理独立运行，不把历史问题算成当次 PR 的新增问题。
 
 ## 中央 CI 模板仓库
 

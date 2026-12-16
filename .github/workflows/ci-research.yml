@@ -1,0 +1,128 @@
+name: Reusable research checks
+
+"on":
+  workflow_call:
+    inputs:
+      python_version:
+        type: string
+        default: "3.12"
+      policy_command:
+        description: Required offline validation of research records and evidence.
+        type: string
+        required: true
+      setup_command:
+        description: Install the lightweight policy dependencies.
+        type: string
+        default: python -m pip install PyYAML==6.0.3 jsonschema==4.26.0
+      python_command:
+        description: Offline verification of shared Python code.
+        type: string
+        required: true
+      web_command:
+        description: Verify the research UI or graph generator.
+        type: string
+        required: true
+      deployment_command:
+        description: Optional check for deployment files.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  research:
+    name: Research checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the reviewed tree and history
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ inputs.python_version }}
+
+      - name: Select checks from the complete Git diff
+        id: scope
+        env:
+          EVENT_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess
+
+          def git(*args):
+              return subprocess.check_output(["git", *args])
+
+          base = os.environ["EVENT_BASE"]
+          if not base or base == "0" * 40:
+              if os.environ["GITHUB_EVENT_NAME"] != "workflow_dispatch":
+                  raise SystemExit("Missing comparison base. Run manually on a branch with history.")
+              base = git("rev-parse", "HEAD^").decode().strip()
+          if not re.fullmatch("[0-9a-f]{40}", base):
+              raise SystemExit("Invalid comparison base")
+          # A PR checkout is GitHub's test merge. A rename checks both old and new paths.
+          paths = {os.fsdecode(p) for p in git("diff", "--no-renames", "--name-only", "-z", base, "HEAD").split(b"\0") if p}
+          groups = {
+              "python": any(p.startswith(("src/", "tests/", "scripts/", "schemas/"))
+                            or p in {"pyproject.toml", "uv.lock", "docs/business/auction_rules.md"}
+                            for p in paths),
+              "web": any(p.startswith("web/") for p in paths),
+              "deploy": any(p.startswith("deploy/") or p.rsplit("/", 1)[-1].startswith(("Dockerfile", "docker-compose", "compose."))
+                            for p in paths),
+          }
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              print("CI_BASE_SHA=" + base, file=env)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              for key, enabled in groups.items():
+                  print(key + "=" + str(enabled).lower(), file=out)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print(f"Compared {len(paths)} paths against {base}. Always check research policy.", file=summary)
+              for key, enabled in groups.items():
+                  print(f"- {key} changed: {enabled}", file=summary)
+          PY
+
+      - name: Install policy dependencies
+        env:
+          COMMAND: ${{ inputs.setup_command }}
+        run: bash -euo pipefail -c "$COMMAND"
+
+      - name: Research records, integrity and reproducibility
+        env:
+          COMMAND: ${{ inputs.policy_command }}
+        run: |
+          [[ "$COMMAND" =~ [^[:space:]] ]] || exit 1
+          bash -euo pipefail -c "$COMMAND"
+
+      - name: Verify shared code offline
+        if: steps.scope.outputs.python == 'true'
+        env:
+          COMMAND: ${{ inputs.python_command }}
+        run: |
+          [[ "$COMMAND" =~ [^[:space:]] ]] || exit 1
+          bash -euo pipefail -c "$COMMAND"
+
+      - name: Set up Node for the research UI
+        if: steps.scope.outputs.web == 'true'
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Verify the research UI
+        if: steps.scope.outputs.web == 'true'
+        env:
+          COMMAND: ${{ inputs.web_command }}
+        run: |
+          [[ "$COMMAND" =~ [^[:space:]] ]] || exit 1
+          bash -euo pipefail -c "$COMMAND"
+
+      - name: Verify deployment files
+        if: steps.scope.outputs.deploy == 'true' && inputs.deployment_command != ''
+        env:
+          COMMAND: ${{ inputs.deployment_command }}
+        run: bash -euo pipefail -c "$COMMAND"
