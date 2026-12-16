@@ -74,6 +74,52 @@ class WorkflowTest < Minitest::Test
     end
   end
 
+  def test_research_diff_and_gate
+    flow = YAML.safe_load(File.read("examples/consumer-python-research.yml"))
+    assert_nil flow.fetch("on").fetch("pull_request")
+    assert_equal "contents", flow.fetch("permissions").keys.fetch(0)
+    assert_equal "read", flow.dig("permissions", "contents")
+    check = flow.dig("jobs", "checks")
+    assert_equal "BrightHarmony/CI-template/.github/workflows/ci-research.yml@PINNED_TEMPLATE_SHA", check["uses"]
+    workflow = YAML.safe_load(File.read(".github/workflows/ci-research.yml"))
+    inputs = workflow.dig("on", "workflow_call", "inputs")
+    assert_equal [], check["with"].keys - inputs.keys
+    assert_equal [], inputs.select { |_, v| v["required"] }.keys - check["with"].keys
+    assert_equal false, steps("ci-research", "research").first.dig("with", "persist-credentials")
+    guard = flow.dig("jobs", "gate")
+    assert_equal "checks", guard["needs"]
+    assert_includes guard["if"], "always()"
+    %w[success skipped cancelled failure].each do |result|
+      assert_equal result == "success", Open3.capture3({"RESULT" => result}, "bash", "-c", guard["steps"][0]["run"]).last.success?
+    end
+    classify = steps("ci-research", "research").find { |s| s["id"] == "scope" }.fetch("run")
+    Dir.mktmpdir do |dir|
+      env = {"GITHUB_OUTPUT" => File.join(dir, "output"), "GITHUB_ENV" => File.join(dir, "env"),
+             "GITHUB_STEP_SUMMARY" => File::NULL, "GITHUB_EVENT_NAME" => "pull_request"}
+      git = lambda do |*args|
+        out, err, status = Open3.capture3("git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid", *args, chdir: dir)
+        assert status.success?, err
+        out.strip
+      end
+      git.call("init", "-q")
+      git.call("commit", "--allow-empty", "-qm", "base")
+      env["EVENT_BASE"] = git.call("rev-parse", "HEAD")
+      [["examples/笔记.md", %w[false false false]], ["src/lib.py", %w[true false false]],
+       ["web/app.ts", %w[false true false]], ["deploy/Dockerfile", %w[false false true]]].each do |path, flags|
+        FileUtils.mkdir_p(File.dirname(File.join(dir, path)))
+        File.write(File.join(dir, path), "fixture")
+        git.call("add", ".")
+        git.call("commit", "-qm", "change")
+        _, err, status = Open3.capture3(env, "bash", "-c", classify, chdir: dir)
+        assert status.success?, err
+        assert_equal flags, File.readlines(env["GITHUB_OUTPUT"], chomp: true).last(3).map { |x| x.split("=").last }
+        env["EVENT_BASE"] = git.call("rev-parse", "HEAD")
+      end
+      env["EVENT_BASE"] = "0" * 40
+      refute Open3.capture3(env, "bash", "-c", classify, chdir: dir).last.success?
+    end
+  end
+
   def test_cpp_caller_permissions
     example = YAML.safe_load(File.read("examples/consumer-cpp.yml"))
     %w[cpp security].each do |job|
